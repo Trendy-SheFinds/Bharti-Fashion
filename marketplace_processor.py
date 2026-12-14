@@ -300,10 +300,12 @@ def _flipkart_invoice_cut_rect(page: fitz.Page, label_crop: fitz.Rect, page_numb
     return invoice_crop
 
 
-def _build_flipkart_separate_crops(src: fitz.Document) -> tuple[bytes, list[str]]:
-    """Return a ZIP containing one label-only PDF and one invoice-only PDF."""
-    import zipfile
+def _build_flipkart_separate_crops(src: fitz.Document) -> tuple[bytes, bytes, list[str]]:
+    """Return label-only and invoice-only PDFs as two independent byte streams.
 
+    Each crop imports the original PDF page content as PDF vectors/images. Nothing is
+    retyped, rasterized, or overlaid, so the source artwork remains unchanged.
+    """
     label_pdf = fitz.open()
     invoice_pdf = fitz.open()
     try:
@@ -317,14 +319,14 @@ def _build_flipkart_separate_crops(src: fitz.Document) -> tuple[bytes, list[str]
             invoice_page = invoice_pdf.new_page(width=invoice_crop.width, height=invoice_crop.height)
             invoice_page.show_pdf_page(invoice_page.rect, src, index, clip=invoice_crop)
 
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            bundle.writestr("Flipkart_Labels_Cropped.pdf", label_pdf.tobytes(garbage=4, deflate=True))
-            bundle.writestr("Flipkart_Invoices_Cropped.pdf", invoice_pdf.tobytes(garbage=4, deflate=True))
-        return archive.getvalue(), [
-            f"Flipkart labels: {len(label_pdf)} page(s)",
-            f"Flipkart invoices: {len(invoice_pdf)} page(s)",
-        ]
+        return (
+            label_pdf.tobytes(garbage=4, deflate=True),
+            invoice_pdf.tobytes(garbage=4, deflate=True),
+            [
+                f"Flipkart labels: {len(label_pdf)} page(s)",
+                f"Flipkart invoices: {len(invoice_pdf)} page(s)",
+            ],
+        )
     finally:
         label_pdf.close()
         invoice_pdf.close()
@@ -350,8 +352,8 @@ def _draw_sku_box(page: fitz.Page, marketplace: str, items: list[ItemInfo], crop
                  border=(marketplace == "Amazon"))
 
 
-def process_label_cropper(pdf_bytes: bytes, marketplace: str, output_mode: str) -> tuple[bytes, list[str]]:
-    """Create marketplace crops; Flipkart can export labels and invoices as separate PDFs in a ZIP."""
+def process_label_cropper(pdf_bytes: bytes, marketplace: str, output_mode: str) -> tuple[bytes | tuple[bytes, bytes], list[str]]:
+    """Create marketplace crops; separate Flipkart mode returns two independent PDFs."""
     if marketplace not in MARKETPLACES:
         raise ProcessingError("Marketplace select karein: Amazon, Flipkart ya Meesho.")
     valid_modes = (OUTPUT_LABEL_ONLY, OUTPUT_LABEL_INVOICE, OUTPUT_LABEL_INVOICE_SEPARATE)
@@ -368,7 +370,8 @@ def process_label_cropper(pdf_bytes: bytes, marketplace: str, output_mode: str) 
         if src.needs_pass:
             raise ProcessingError("Password-protected PDF support nahi hai. Pehle PDF unlock karein.")
         if marketplace == "Flipkart" and output_mode == OUTPUT_LABEL_INVOICE_SEPARATE:
-            return _build_flipkart_separate_crops(src)
+            label_data, invoice_data, notes = _build_flipkart_separate_crops(src)
+            return (label_data, invoice_data), notes
 
         infos: dict[int, list[ItemInfo]] = {}
         invoice_pages: set[int] = set()

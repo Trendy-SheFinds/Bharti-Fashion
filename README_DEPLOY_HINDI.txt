@@ -19,7 +19,7 @@ RENDER PAR DEPLOY KARNE KE STEPS
 
 FEATURE RULES
 - Label Cropper: Amazon / Flipkart / Meesho.
-- Output: Label Only ya Label + Invoice.
+- Output: Label Only; Flipkart par Label + Invoice ke alag PDFs bhi download kar sakte hain.
 - SKU + Quantity: sirf Amazon.
 - AWB Paste: sirf Meesho.
 - Original PDF overwrite nahi hoti.
@@ -30,5 +30,8 @@ LIMITATIONS / NOTES
 - Dispatch se pehle output label aur barcode scanner se verify karein.
 
 
-NEW - FLIPKART LABEL + INVOICE SEPARATE CROP
-Label Cropper mein Marketplace = Flipkart select karne par Output Format mein "Label + Invoice - separate cropped PDFs (ZIP)" option milega. Is option se upload PDF ke har page ka shipping label aur Tax Invoice alag-alag crop hoga. Download ZIP ke andar Flipkart_Labels_Cropped.pdf aur Flipkart_Invoices_Cropped.pdf rahenge. Label Only ka purana option bhi available hai.
+NEW - FLIPKART LABEL + INVOICE SEPARATE DOWNLOADS
+Label Cropper mein Marketplace = Flipkart select karne par Output Format mein "Label + Invoice — separate cropped PDFs" option milega. Process hone ke baad result ke neeche do alag buttons aayenge: "Download Label" aur "Download Invoice". Dono buttons apni-apni PDF direct download karenge; ZIP download nahi hoga.
+
+CONTENT PRESERVATION
+Cropping ke alawa label aur invoice ke original text, layout, logo, barcode, QR code, amounts, addresses, signature aur artwork mein koi editing nahi hoti. Original PDF content ko rasterize ya redesign nahi kiya jata; sirf alag page regions crop kiye jate hain.
