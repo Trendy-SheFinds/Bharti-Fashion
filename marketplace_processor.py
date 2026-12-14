@@ -6,6 +6,7 @@ or page pairing cannot be identified confidently.
 """
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass
 from typing import Iterable
@@ -17,6 +18,7 @@ from processor import process_pdf_bytes as process_meesho_awb, ProcessingError
 MARKETPLACES = ("Amazon", "Flipkart", "Meesho")
 OUTPUT_LABEL_ONLY = "Label Only (invoice remove)"
 OUTPUT_LABEL_INVOICE = "Label + Invoice"
+OUTPUT_LABEL_INVOICE_SEPARATE = "Label + Invoice (Separate Crops)"
 
 
 @dataclass
@@ -237,6 +239,97 @@ def _label_cut_rect(marketplace: str, page: fitz.Page) -> fitz.Rect:
     raise ProcessingError("Marketplace crop setting unsupported hai.")
 
 
+def _flipkart_invoice_cut_rect(page: fitz.Page, label_crop: fitz.Rect, page_number: int) -> fitz.Rect:
+    """Find the invoice below Flipkart's dashed separator and crop it independently."""
+    width, height = page.rect.width, page.rect.height
+    text = page.get_text()
+    if "AWB No." not in text or "Tax Invoice" not in text or "E-Kart Logistics" not in text:
+        raise ProcessingError(
+            f"Flipkart page {page_number}: shipping label + Tax Invoice format identify nahi hua."
+        )
+
+    # In the supplied E-Kart layout, a long horizontal dashed line separates the label
+    # from the invoice. Identify it just below the label's detected outer boundary.
+    separators = []
+    for drawing in page.get_drawings():
+        rect = fitz.Rect(drawing["rect"])
+        if (
+            rect.height <= 3
+            and rect.width >= width * 0.75
+            and rect.y0 >= label_crop.y1 - 1
+            and rect.y0 <= label_crop.y1 + 22
+            and rect.y0 < height * 0.60
+        ):
+            separators.append((abs(rect.y0 - label_crop.y1), (rect.y0 + rect.y1) / 2))
+    if not separators:
+        raise ProcessingError(
+            f"Flipkart page {page_number}: label aur invoice ke beech separator line nahi mili. "
+            "Original Flipkart PDF upload karein."
+        )
+    cut_y = min(separators, key=lambda item: item[0])[1]
+
+    # Determine the invoice's actual content bounds from text and embedded images.
+    # The extra margin preserves table rules, QR code, signature and footer artwork.
+    boxes = []
+    for block in page.get_text("dict").get("blocks", []):
+        bbox = block.get("bbox")
+        if not bbox:
+            continue
+        rect = fitz.Rect(bbox)
+        if rect.y1 > cut_y + 2 and rect.y0 < height:
+            boxes.append(rect)
+    for info in page.get_image_info(xrefs=True):
+        rect = fitz.Rect(info["bbox"])
+        if rect.y1 > cut_y + 2:
+            boxes.append(rect)
+
+    if not boxes:
+        raise ProcessingError(f"Flipkart page {page_number}: invoice content bounds identify nahi hue.")
+
+    content_left = min(box.x0 for box in boxes)
+    content_right = max(box.x1 for box in boxes)
+    content_bottom = max(box.y1 for box in boxes)
+    invoice_crop = fitz.Rect(
+        max(0, content_left - 18),
+        min(height, cut_y + 3),
+        min(width, content_right + 18),
+        min(height, content_bottom + 28),
+    )
+    if invoice_crop.is_empty or invoice_crop.width <= 0 or invoice_crop.height <= 0:
+        raise ProcessingError(f"Flipkart page {page_number}: invoice crop area invalid hai.")
+    return invoice_crop
+
+
+def _build_flipkart_separate_crops(src: fitz.Document) -> tuple[bytes, list[str]]:
+    """Return a ZIP containing one label-only PDF and one invoice-only PDF."""
+    import zipfile
+
+    label_pdf = fitz.open()
+    invoice_pdf = fitz.open()
+    try:
+        for index, page in enumerate(src):
+            label_crop = _label_cut_rect("Flipkart", page)
+            invoice_crop = _flipkart_invoice_cut_rect(page, label_crop, index + 1)
+
+            label_page = label_pdf.new_page(width=label_crop.width, height=label_crop.height)
+            label_page.show_pdf_page(label_page.rect, src, index, clip=label_crop)
+
+            invoice_page = invoice_pdf.new_page(width=invoice_crop.width, height=invoice_crop.height)
+            invoice_page.show_pdf_page(invoice_page.rect, src, index, clip=invoice_crop)
+
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("Flipkart_Labels_Cropped.pdf", label_pdf.tobytes(garbage=4, deflate=True))
+            bundle.writestr("Flipkart_Invoices_Cropped.pdf", invoice_pdf.tobytes(garbage=4, deflate=True))
+        return archive.getvalue(), [
+            f"Flipkart labels: {len(label_pdf)} page(s)",
+            f"Flipkart invoices: {len(invoice_pdf)} page(s)",
+        ]
+    finally:
+        label_pdf.close()
+        invoice_pdf.close()
+
+
 def _sku_box_for_crop(marketplace: str, crop: fitz.Rect | None = None) -> fitz.Rect:
     if marketplace == "Amazon":
         original = fitz.Rect(25, 645, 290, 685)
@@ -258,11 +351,14 @@ def _draw_sku_box(page: fitz.Page, marketplace: str, items: list[ItemInfo], crop
 
 
 def process_label_cropper(pdf_bytes: bytes, marketplace: str, output_mode: str) -> tuple[bytes, list[str]]:
-    """Create SKU/Qty-annotated labels. Label+invoice mode preserves the source invoice pages/layout."""
+    """Create marketplace crops; Flipkart can export labels and invoices as separate PDFs in a ZIP."""
     if marketplace not in MARKETPLACES:
         raise ProcessingError("Marketplace select karein: Amazon, Flipkart ya Meesho.")
-    if output_mode not in (OUTPUT_LABEL_ONLY, OUTPUT_LABEL_INVOICE):
+    valid_modes = (OUTPUT_LABEL_ONLY, OUTPUT_LABEL_INVOICE, OUTPUT_LABEL_INVOICE_SEPARATE)
+    if output_mode not in valid_modes:
         raise ProcessingError("Output mode select karein: Label Only ya Label + Invoice.")
+    if output_mode == OUTPUT_LABEL_INVOICE_SEPARATE and marketplace != "Flipkart":
+        raise ProcessingError("Separate Label + Invoice crop abhi sirf Flipkart ke liye available hai.")
     try:
         src = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
@@ -271,6 +367,9 @@ def process_label_cropper(pdf_bytes: bytes, marketplace: str, output_mode: str) 
     try:
         if src.needs_pass:
             raise ProcessingError("Password-protected PDF support nahi hai. Pehle PDF unlock karein.")
+        if marketplace == "Flipkart" and output_mode == OUTPUT_LABEL_INVOICE_SEPARATE:
+            return _build_flipkart_separate_crops(src)
+
         infos: dict[int, list[ItemInfo]] = {}
         invoice_pages: set[int] = set()
         if marketplace == "Amazon":

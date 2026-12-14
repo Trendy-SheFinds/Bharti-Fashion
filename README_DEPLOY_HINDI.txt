@@ -28,3 +28,7 @@ LIMITATIONS / NOTES
 - Render free instances idle hone par sleep kar sakti hain; first open/request ko start hone mein waqt lag sakta hai. Free plan availability/limits provider badal sakta hai.
 - Yeh package public URL khud se create nahi kar sakta, kyunki hosting/GitHub account mein user authorization chahiye. Deployment ke baad Render ka assigned URL use karein.
 - Dispatch se pehle output label aur barcode scanner se verify karein.
+
+
+NEW - FLIPKART LABEL + INVOICE SEPARATE CROP
+Label Cropper mein Marketplace = Flipkart select karne par Output Format mein "Label + Invoice - separate cropped PDFs (ZIP)" option milega. Is option se upload PDF ke har page ka shipping label aur Tax Invoice alag-alag crop hoga. Download ZIP ke andar Flipkart_Labels_Cropped.pdf aur Flipkart_Invoices_Cropped.pdf rahenge. Label Only ka purana option bhi available hai.
